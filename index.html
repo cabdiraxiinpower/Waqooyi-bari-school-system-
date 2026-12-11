@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Waqooyi Bari Primary School</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--bg:#f3f6f2;--card:#fff;--ink:#17261f;--mute:#5d6e65;--line:#d5ddd6;--board:#1f4d3a;--chalk:#f4f7f2;--pencil:#f2c230;--bad:#b3392b;--ok:#1f7a4d}
+@media (prefers-color-scheme:dark){:root{--bg:#101a15;--card:#18261f;--ink:#e8efe9;--mute:#9bb0a4;--line:#2a3d33;--board:#0f2e22;--chalk:#e8efe9;--bad:#e0705f;--ok:#4fc08a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Trebuchet MS",Verdana,sans-serif}
+header{background:var(--board);color:var(--chalk);padding:16px 16px 0}
+header h1{margin:0;font:700 21px Georgia,serif}header p{margin:2px 0 10px;opacity:.8;font-size:14px}
+nav{display:flex;overflow-x:auto}
+nav button{border:0;background:none;color:var(--chalk);padding:11px 14px;font:inherit;font-weight:600;border-bottom:4px solid transparent;opacity:.75;cursor:pointer;white-space:nowrap}
+nav button.on{opacity:1;border-color:var(--pencil)}
+main{max-width:780px;margin:0 auto;padding:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:14px}
+h2{font:700 18px Georgia,serif;margin:0 0 10px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+input,select{flex:1;min-width:120px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
+button.b{background:var(--board);color:var(--chalk);border:0;border-radius:8px;padding:10px 16px;font:inherit;font-weight:700;cursor:pointer}
+button.x{background:none;border:0;color:var(--bad);cursor:pointer;font-size:18px}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}th{color:var(--mute)}
+.tag{padding:2px 10px;border-radius:99px;font-size:13px;font-weight:700}
+.ok{background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok)}
+.no{background:color-mix(in srgb,var(--bad) 18%,transparent);color:var(--bad)}
+.empty{color:var(--mute);text-align:center;padding:16px 0}
+</style>
+</head>
+<body>
+<header><h1>Waqooyi Bari Primary School</h1><p id="who">School management system</p><nav id="nav"></nav></header>
+<main id="app"></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script>
+const SUPABASE_URL='https://xigokdcktyzukapxrsri.supabase.co', SUPABASE_KEY='sb_publishable_GIWnaheFzewohGeS7cOi0A_xaHzuVxL';
+
+const SB=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+const $=s=>document.querySelector(s);
+const esc=t=>String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const today=new Date().toISOString().slice(0,10);
+const TABS={admin:['Students','Attendance','Results','Fees','Discipline','People'],teacher:['Attendance','Results'],parent:['My children']};
+let me=null,tab='',cls='',day=today,month=today.slice(0,7),C=[],S=[];
+const run=async p=>{const r=await p;if(r.error){alert(r.error.message);return null}return r.data??true};
+const cname=id=>(C.find(c=>c.id===id)||{}).name||'—',sname=id=>esc((S.find(s=>s.id===id)||{}).name||'—');
+const list=()=>S.filter(s=>!cls||s.class_id===cls);
+const opts=(a,sel)=>a.map(x=>`<option value="${esc(x[0])}"${x[0]===sel?' selected':''}>${esc(x[1])}</option>`).join('');
+const bar=()=>`<div class="card"><div class="row"><select onchange="cls=this.value;show()">${me.role==='admin'?'<option value="">All classes</option>':''}${opts(C.map(c=>[c.id,c.name]),cls)}</select></div></div>`;
+
+async function boot(){
+  const {data:{session}}=await SB.auth.getSession();
+  if(!session){me=null;$('#nav').innerHTML='';$('#who').textContent='School management system';$('#app').innerHTML=loginHtml();return}
+  const r=await SB.from('profiles').select('*').eq('id',session.user.id).maybeSingle();
+  me=r.data;
+  if(!me){$('#app').innerHTML='<div class="card">Your profile is not ready. Ask the admin. <button class="b" onclick="out()">Log out</button></div>';return}
+  $('#who').textContent=(me.full_name||'')+' · '+me.role;
+  C=(await SB.from('classes').select('*').order('name')).data||[];
+  S=(await SB.from('students').select('*').order('name')).data||[];
+  if(me.role!=='admin'){const ids=[...new Set(S.map(s=>s.class_id))];C=C.filter(c=>ids.includes(c.id));if(!C.some(c=>c.id===cls))cls=C[0]?.id||''}
+  if(!TABS[me.role].includes(tab))tab=TABS[me.role][0];
+  show();
+}
+async function show(){
+  $('#nav').innerHTML=TABS[me.role].map(t=>`<button class="${t===tab?'on':''}" onclick="tab='${t}';show()">${t}</button>`).join('')+'<button onclick="out()">Log out</button>';
+  if(me.role==='teacher'&&!C.length){$('#app').innerHTML='<div class="card">No class is assigned to you yet. Ask the admin.</div>';return}
+  $('#app').innerHTML=await V[tab]();
+}
+const out=()=>SB.auth.signOut().then(boot);
+const loginHtml=()=>`<div class="card"><h2>Log in</h2><div class="row"><input id="e" type="email" placeholder="Email" autocomplete="username"><input id="p" type="password" placeholder="Password" autocomplete="current-password"></div><button class="b" onclick="login()">Log in</button></div>`;
+async function login(){const r=await SB.auth.signInWithPassword({email:$('#e').value.trim(),password:$('#p').value});if(r.error)return alert(r.error.message);boot()}
+const need=()=>bar()+'<div class="card empty">No students here yet.</div>';
+
+const V={
+async Students(){
+  const rows=list().map(s=>`<tr><td>${esc(s.name)}</td><td>${esc(cname(s.class_id))}</td><td>${esc(s.parent_phone||'')}</td><td><button class="x" onclick="delStudent('${s.id}')">×</button></td></tr>`).join('');
+  return `<div class="card"><h2>New class</h2><div class="row"><input id="nc" placeholder="e.g. Grade 5"><button class="b" onclick="addClass()">Add class</button></div></div>
+  <div class="card"><h2>New student</h2><div class="row"><input id="sn" placeholder="Student name"><select id="sc">${opts(C.map(c=>[c.id,c.name]),cls)}</select></div><div class="row"><input id="sp" placeholder="Parent phone (252...)" inputmode="tel"><button class="b" onclick="addStudent()">Add student</button></div></div>`+bar()+
+  `<div class="card"><h2>Students (${list().length})</h2><div class="scroll"><table><tr><th>Name</th><th>Class</th><th>Phone</th><th></th></tr>${rows}</table></div></div>`},
+async Attendance(){
+  const L=list();if(!L.length)return need();
+  const a=(await SB.from('attendance').select('*').eq('day',day)).data||[];const m={};a.forEach(x=>m[x.student_id]=x.status);
+  const p=L.filter(s=>m[s.id]==='present').length,ab=L.filter(s=>m[s.id]==='absent').length;
+  return bar()+`<div class="card"><div class="row"><input type="date" value="${day}" max="${today}" onchange="day=this.value||day;show()"></div><p style="margin:0">Present <b>${p}</b> · Absent <b>${ab}</b> · Not marked <b>${L.length-p-ab}</b></p></div><div class="card">`+
+  L.map(s=>`<div class="row" style="justify-content:space-between;align-items:center"><span>${esc(s.name)}</span><span><button class="b" style="${m[s.id]==='absent'?'opacity:.35':''}" onclick="mark('${s.id}','present')">Present</button> <button class="b" style="background:var(--bad);${m[s.id]==='present'?'opacity:.35':''}" onclick="mark('${s.id}','absent')">Absent</button></span></div>`).join('')+'</div>'},
+async Results(){
+  const L=list();if(!L.length)return need();
+  const ids=L.map(s=>s.id);
+  const r=(await SB.from('results').select('*').in('student_id',ids).order('created_at',{ascending:false}).limit(150)).data||[];
+  const rows=r.map(x=>`<tr><td>${sname(x.student_id)}</td><td>${esc(x.subject)}</td><td>${esc(x.exam||'')}</td><td>${x.score} <span class="tag ${x.score>=50?'ok':'no'}">${x.score>=50?'Pass':'Fail'}</span></td></tr>`).join('');
+  return bar()+`<div class="card"><h2>New result</h2><div class="row"><select id="rs">${opts(L.map(s=>[s.id,s.name]))}</select><input id="rj" placeholder="Subject"></div><div class="row"><input id="re" placeholder="Exam (e.g. Month 1)"><input id="rn" type="number" min="0" max="100" placeholder="Score /100"><button class="b" onclick="addResult()">Save</button></div></div>
+  <div class="card"><h2>Results</h2>${rows?`<div class="scroll"><table><tr><th>Student</th><th>Subject</th><th>Exam</th><th>Score</th></tr>${rows}</table></div>`:'<div class="empty">No results yet.</div>'}</div>`},
+async Fees(){
+  const L=list();if(!L.length)return need();
+  const f=(await SB.from('fees').select('*').eq('month',month)).data||[];const paid=new Set(f.map(x=>x.student_id));
+  const rows=L.map(s=>`<tr><td>${esc(s.name)}</td><td><span class="tag ${paid.has(s.id)?'ok':'no'}">${paid.has(s.id)?'Paid':'Unpaid'}</span></td><td><button class="b" onclick="toggleFee('${s.id}',${paid.has(s.id)})">${paid.has(s.id)?'Undo':'Collect'}</button></td></tr>`).join('');
+  return bar()+`<div class="card"><div class="row"><input type="month" value="${month}" onchange="month=this.value||month;show()"><input id="fa" type="number" min="0" value="${localStorage.getItem('fee')||10}" aria-label="Monthly fee" onchange="localStorage.setItem('fee',this.value)"></div><p style="margin:0">Collected: <b>${L.filter(s=>paid.has(s.id)).length}</b> of ${L.length} students</p></div><div class="card"><table>${rows}</table></div>`},
+async Discipline(){
+  const L=list();if(!L.length)return need();
+  const r=(await SB.from('discipline').select('*').in('student_id',L.map(s=>s.id)).order('day',{ascending:false}).limit(100)).data||[];
+  return bar()+`<div class="card"><h2>New record</h2><div class="row"><select id="ds">${opts(L.map(s=>[s.id,s.name]))}</select><input id="dk" placeholder="Type (e.g. Late)"></div><div class="row"><input id="dn" placeholder="Note"><button class="b" onclick="addDisc()">Save</button></div></div><div class="card"><h2>Records</h2>${r.length?`<table>${r.map(x=>`<tr><td>${sname(x.student_id)}</td><td>${x.day}</td><td>${esc(x.kind)}${x.note?': '+esc(x.note):''}</td></tr>`).join('')}</table>`:'<div class="empty">No records yet.</div>'}</div>`},
+async People(){
+  const P=(await SB.from('profiles').select('*').order('full_name')).data||[];
+  const TC=(await SB.from('teacher_classes').select('*')).data||[];
+  const parents=P.filter(p=>p.role==='parent');
+  const rows=P.map(p=>`<div class="card"><h2>${esc(p.full_name)}</h2><div class="row"><select onchange="setRole('${p.id}',this.value)">${opts([['teacher','Teacher'],['parent','Parent'],['admin','Admin']],p.role)}</select></div>`+
+   (p.role==='teacher'?C.map(c=>`<label style="margin-right:12px"><input type="checkbox" style="min-width:0;flex:none" ${TC.some(t=>t.teacher_id===p.id&&t.class_id===c.id)?'checked':''} onchange="setTC('${p.id}','${c.id}',this.checked)"> ${esc(c.name)}</label>`).join(''):'')+'</div>').join('');
+  return `<div class="card"><p style="margin:0;color:var(--mute)">Create accounts in Supabase → Authentication → Users → Add user. They appear here as teachers. Change the role, and tick each teacher's classes.</p></div>${rows}
+  <div class="card"><h2>Link a parent to a student</h2><div class="row"><select id="lp">${opts(parents.map(p=>[p.id,p.full_name]))}</select><select id="ls">${opts(S.map(s=>[s.id,s.name]))}</select></div><button class="b" onclick="linkParent()">Link</button></div>`},
+async 'My children'(){
+  if(!S.length)return '<div class="card empty">No children are linked to your account yet. Ask the school.</div>';
+  let h='';
+  for(const s of S){
+    const [r,a,f]=await Promise.all([SB.from('results').select('*').eq('student_id',s.id).order('created_at',{ascending:false}),SB.from('attendance').select('status').eq('student_id',s.id),SB.from('fees').select('month').eq('student_id',s.id).order('month',{ascending:false})]);
+    const pr=(a.data||[]).filter(x=>x.status==='present').length,ab=(a.data||[]).length-pr;
+    h+=`<div class="card"><h2>${esc(s.name)} · ${esc(cname(s.class_id))}</h2><p>Attendance: <b>${pr}</b> present, <b>${ab}</b> absent</p><p>Fees paid: ${(f.data||[]).map(x=>x.month).join(', ')||'none yet'}</p>${(r.data||[]).length?`<table><tr><th>Subject</th><th>Exam</th><th>Score</th></tr>${r.data.map(x=>`<tr><td>${esc(x.subject)}</td><td>${esc(x.exam||'')}</td><td>${x.score}</td></tr>`).join('')}</table>`:'<div class="empty">No results yet.</div>'}</div>`;
+  }
+  return h}
+};
+
+async function addClass(){const n=$('#nc').value.trim();if(!n)return;if(await run(SB.from('classes').insert({name:n})))boot()}
+async function addStudent(){const n=$('#sn').value.trim();if(!n||!$('#sc').value)return alert('Add a class first, then enter a name.');if(await run(SB.from('students').insert({name:n,class_id:$('#sc').value,parent_phone:$('#sp').value.trim()})))boot()}
+async function delStudent(id){if(confirm('Delete this student and all records?')&&await run(SB.from('students').delete().eq('id',id)))boot()}
+async function mark(id,st){if(await run(SB.from('attendance').upsert({student_id:id,day:day,status:st})))show()}
+async function addResult(){const v=parseFloat($('#rn').value),j=$('#rj').value.trim();if(isNaN(v)||v<0||v>100||!j)return alert('Enter a subject and a score from 0 to 100.');if(await run(SB.from('results').insert({student_id:$('#rs').value,subject:j,exam:$('#re').value.trim(),score:v})))show()}
+async function toggleFee(id,paid){const q=paid?SB.from('fees').delete().eq('student_id',id).eq('month',month):SB.from('fees').upsert({student_id:id,month:month,amount:parseFloat($('#fa').value)||0});if(await run(q))show()}
+async function addDisc(){const k=$('#dk').value.trim();if(!k)return;if(await run(SB.from('discipline').insert({student_id:$('#ds').value,kind:k,note:$('#dn').value.trim()})))show()}
+async function setRole(id,r){if(await run(SB.from('profiles').update({role:r}).eq('id',id)))show()}
+async function setTC(t,c,on){await run(on?SB.from('teacher_classes').insert({teacher_id:t,class_id:c}):SB.from('teacher_classes').delete().eq('teacher_id',t).eq('class_id',c))}
+async function linkParent(){if(!$('#lp').value||!$('#ls').value)return alert('Set a user to Parent first.');if(await run(SB.from('student_parents').upsert({student_id:$('#ls').value,parent_id:$('#lp').value})))alert('Linked.')}
+boot();
+</script>
+</body>
+  </html>
