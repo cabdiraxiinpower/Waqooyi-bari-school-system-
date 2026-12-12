@@ -33,6 +33,7 @@ th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertic
 <body>
 <header><h1>Waqooyi Bari Primary School</h1><p id="who">School management system</p><nav id="nav"></nav></header>
 <main id="app"></main>
+<script>window.onerror=function(m,s,l){document.getElementById('app').innerHTML='<div style="padding:16px;color:#fff">Error: '+m+' (line '+l+')</div>'};window.addEventListener('unhandledrejection',function(e){document.getElementById('app').innerHTML='<div style="padding:16px;color:#fff">Error: '+(e.reason&&e.reason.message||e.reason)+'</div>'})</script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
@@ -62,4 +63,147 @@ const f1=v=>v==null?'-':v.toFixed(1);
 async function loadPhotos(){PH={};const p=S.filter(s=>s.photo).map(s=>s.id+'.jpg');if(!p.length)return;const r=await SB.storage.from('photos').createSignedUrls(p,3600);(r.data||[]).forEach(x=>{if(x.signedUrl)PH[x.path.replace('.jpg','')]=x.signedUrl})}
 function resize(f){return new Promise((ok,no)=>{const i=new Image();i.onload=()=>{const c=document.createElement('canvas');c.width=c.height=300;const s=Math.min(i.width,i.height);c.getContext('2d').drawImage(i,(i.width-s)/2,(i.height-s)/2,s,s,0,0,300,300);c.toBlob(ok,'image/jpeg',.8)};i.onerror=no;i.src=URL.createObjectURL(f)})}
 async function upPhoto(id,f){if(!f)return;try{const b=await resize(f);const u=await SB.storage.from('photos').upload(id+'.jpg',b,{upsert:true,contentType:'image/jpeg'});if(u.error)return alert(u.error.message);await run(SB.from('students').update({photo:true}).eq('id',id))}catch(e){alert('Could not read the image.')}}
-async function allRes(ids){let out=[];for(let i=0;i<ids.length;i+=100){const ch=ids.slice(i,i+100);let from=0;for(;;){const r=await SB.from('results').select('*').in('student_id',ch).range(from,from+999);const d=r.data||[
+async function allRes(ids){let out=[];for(let i=0;i<ids.length;i+=100){const ch=ids.slice(i,i+100);let from=0;for(;;){const r=await SB.from('results').select('*').in('student_id',ch).range(from,from+999);const d=r.data||[];out=out.concat(d);if(d.length<1000)break;from+=1000}}return out}
+
+async function boot(){
+  const {data:{session}}=await SB.auth.getSession();
+  if(!session){me=null;$('#nav').innerHTML='';$('#who').textContent='School management system';$('#app').innerHTML=loginHtml();return}
+  const r=await SB.from('profiles').select('*').eq('id',session.user.id).maybeSingle();
+  me=r.data;
+  if(!me){$('#app').innerHTML='<div class="card">Your profile is not ready. Ask the admin. <button class="b" onclick="out()">Log out</button></div>';return}
+  $('#who').textContent=(me.full_name||'')+' · '+me.role;
+  C=(await SB.from('classes').select('*').order('name')).data||[];
+  S=(await SB.from('students').select('*').order('name')).data||[];
+  if(me.role!=='admin'){const ids=[...new Set(S.map(s=>s.class_id))];C=C.filter(c=>ids.includes(c.id));if(!C.some(c=>c.id===cls))cls=C[0]?.id||''}
+  if(!TABS[me.role].includes(tab)&&tab!=='Profile')tab=TABS[me.role][0];
+  await loadPhotos();
+  show();
+}
+async function show(){
+  $('#nav').innerHTML=TABS[me.role].map(t=>`<button class="${t===tab?'on':''}" onclick="tab='${t}';show()">${t}</button>`).join('')+'<button onclick="out()">Log out</button>';
+  if(me.role==='teacher'&&!C.length){$('#app').innerHTML='<div class="card">No class is assigned to you yet. Ask the admin.</div>';return}
+  $('#app').innerHTML=await V[tab]();
+}
+const out=()=>SB.auth.signOut().then(boot);
+const open_=id=>{prof=id;tab='Profile';show()};
+const loginHtml=()=>`<div class="card"><h2>Log in</h2><div class="row"><input id="e" type="email" placeholder="Email" autocomplete="username"><input id="p" type="password" placeholder="Password" autocomplete="current-password"></div><button class="b" onclick="login()">Log in</button></div>`;
+async function login(){const r=await SB.auth.signInWithPassword({email:$('#e').value.trim(),password:$('#p').value});if(r.error)return alert(r.error.message);boot()}
+const need=()=>bar()+'<div class="card empty">No students here yet.</div>';
+
+const V={
+async Students(){
+  const rows=list().map(s=>`<tr><td>${ph(s.id,36)}</td><td><a class="l" onclick="open_('${s.id}')">${esc(s.name)}</a></td><td>${esc(cname(s.class_id))}</td><td>${esc(s.gender||'')}</td><td>${esc(s.parent_phone||'')}</td><td><button class="x" onclick="delStudent('${s.id}')">×</button></td></tr>`).join('');
+  return `<div class="card"><h2>New class</h2><div class="row"><input id="nc" placeholder="e.g. Grade 5"><button class="b" onclick="addClass()">Add class</button></div></div>
+  <div class="card"><h2>New student</h2><div class="row"><input id="sn" placeholder="Student name"><select id="sc">${opts(C.map(c=>[c.id,c.name]),cls)}</select><select id="sg">${opts(GEN)}</select></div><div class="row"><input id="sp" placeholder="Parent phone (252...)" inputmode="tel"><input id="sf" type="file" accept="image/*" aria-label="Photo"></div><button class="b" onclick="addStudent()">Add student</button></div>
+  <div class="card"><h2>Import from Excel / CSV</h2><p style="margin-top:0;color:var(--mute);font-size:14px">Columns: name, class, gender, phone. Missing classes are created automatically.</p><div class="row"><input id="im" type="file" accept=".xlsx,.xls,.csv" aria-label="Excel or CSV file"><button class="b" onclick="importS()">Import</button></div><button class="b" onclick="tpl()">Download template</button></div>`+bar()+
+  `<div class="card"><h2>Students (${list().length})</h2><div class="scroll"><table><tr><th></th><th>Name</th><th>Class</th><th>Gender</th><th>Phone</th><th></th></tr>${rows}</table></div></div>
+  <div class="card"><h2>Promote a class to the next year</h2><div class="row"><select id="pf">${opts(C.map(c=>[c.id,c.name]))}</select><select id="pt">${opts(C.map(c=>[c.id,c.name]))}</select><button class="b" onclick="promote()">Move students</button></div><p style="margin:0;color:var(--mute);font-size:14px">Old results stay in the student's history.</p></div>`},
+async Profile(){
+  const s=S.find(x=>x.id===prof);if(!s)return '<div class="card">Student not found.</div>';
+  const [r,a,f,d]=await Promise.all([SB.from('results').select('*').eq('student_id',s.id).order('year',{ascending:false}),SB.from('attendance').select('status').eq('student_id',s.id),SB.from('fees').select('month').eq('student_id',s.id).order('month',{ascending:false}),me.role==='admin'?SB.from('discipline').select('*').eq('student_id',s.id).order('day',{ascending:false}):Promise.resolve({data:[]})]);
+  R0=r.data||[];const pr=(a.data||[]).filter(x=>x.status==='present').length,ab=(a.data||[]).length-pr;
+  const years=[...new Set(R0.map(x=>x.year))];
+  const yh=years.map(y=>{const rs=R0.filter(x=>x.year===y),av=avg(rs.map(x=>x.score));return `<div class="card"><h2>${esc(y)} · average ${f1(av)} (${grade(av)})</h2><div class="scroll"><table><tr><th>Exam</th><th>Subject</th><th>Class</th><th>Score</th><th>Grade</th></tr>${rs.map(x=>`<tr><td>${esc(x.exam||'')}</td><td>${esc(x.subject)}</td><td>${esc(x.class_name||'')}</td><td>${x.score}</td><td>${grade(x.score)}</td></tr>`).join('')}</table></div><p style="margin:10px 0 0"><button class="b" onclick="card('${esc(y)}')">Report card (PDF)</button></p></div>`}).join('')||'<div class="card empty">No results yet.</div>';
+  const adm=me.role==='admin'?`<div class="card"><h2>Edit</h2><div class="row"><select id="eg">${opts(GEN,s.gender||'')}</select><input id="ep" value="${esc(s.parent_phone||'')}" placeholder="Parent phone"></div><div class="row"><input id="ef" type="file" accept="image/*" aria-label="Photo"><button class="b" onclick="saveProf()">Save</button></div></div>`:'';
+  return `<div class="card"><button class="b" onclick="tab=TABS[me.role][0];show()">← Back</button></div><div class="card"><div class="row" style="align-items:center">${ph(s.id,80)}<div><h2 style="margin:0">${esc(s.name)}</h2>${esc(cname(s.class_id))} · ${esc(s.gender||'gender not set')}<br>${esc(s.parent_phone||'')}</div></div><div class="stat"><div><b>${pr}</b>Present</div><div><b>${ab}</b>Absent</div><div><b>${(f.data||[]).length}</b>Months paid</div></div></div>${adm}${yh}`+
+  (d.data&&d.data.length?`<div class="card"><h2>Discipline</h2><table>${d.data.map(x=>`<tr><td>${x.day}</td><td>${esc(x.kind)}${x.note?': '+esc(x.note):''}</td></tr>`).join('')}</table></div>`:'')},
+async Attendance(){
+  const L=list();if(!L.length)return need();
+  const a=(await SB.from('attendance').select('*').eq('day',day)).data||[];const m={};a.forEach(x=>m[x.student_id]=x.status);
+  const p=L.filter(s=>m[s.id]==='present').length,ab=L.filter(s=>m[s.id]==='absent').length;
+  return bar()+`<div class="card"><div class="row"><input type="date" value="${day}" max="${today}" onchange="day=this.value||day;show()"></div><p style="margin:0">Present <b>${p}</b> · Absent <b>${ab}</b> · Not marked <b>${L.length-p-ab}</b></p></div><div class="card">`+
+  L.map(s=>`<div class="row" style="justify-content:space-between;align-items:center"><span>${esc(s.name)}</span><span><button class="b" style="${m[s.id]==='absent'?'opacity:.35':''}" onclick="mark('${s.id}','present')">Present</button> <button class="b" style="background:var(--bad);${m[s.id]==='present'?'opacity:.35':''}" onclick="mark('${s.id}','absent')">Absent</button></span></div>`).join('')+'</div>'},
+async Results(){
+  const L=list();if(!L.length)return need();
+  const r=(await SB.from('results').select('*').in('student_id',L.map(s=>s.id)).order('created_at',{ascending:false}).limit(150)).data||[];
+  const rows=r.map(x=>`<tr><td>${sname(x.student_id)}</td><td>${esc(x.year||'')}</td><td>${esc(x.subject)}</td><td>${esc(x.exam||'')}</td><td>${x.score} <span class="tag ${x.score>=PASS?'ok':'no'}">${grade(x.score)}</span></td></tr>`).join('');
+  return bar()+`<div class="card"><h2>New result</h2><div class="row"><select id="rs">${opts(L.map(s=>[s.id,s.name]))}</select><input id="rj" placeholder="Subject"></div><div class="row"><input id="re" placeholder="Exam (e.g. Month 1)"><input id="ry" value="${YEAR}" inputmode="numeric" aria-label="Year"><input id="rn" type="number" min="0" max="100" placeholder="Score /100"><button class="b" onclick="addResult()">Save</button></div></div>
+  <div class="card"><h2>Latest results</h2>${rows?`<div class="scroll"><table><tr><th>Student</th><th>Year</th><th>Subject</th><th>Exam</th><th>Score</th></tr>${rows}</table></div>`:'<div class="empty">No results yet.</div>'}</div>`},
+async Records(){
+  const L=list();if(!L.length)return need();
+  const R=await allRes(L.map(s=>s.id));
+  const years=[...new Set(R.map(r=>r.year))].sort().reverse(),exams=[...new Set(R.map(r=>r.exam).filter(Boolean))].sort();
+  const q=filt.q.toLowerCase();
+  const rows=L.filter(s=>(!filt.g||s.gender===filt.g)&&(!q||s.name.toLowerCase().includes(q))).map(s=>{const rs=R.filter(r=>r.student_id===s.id&&(!filt.y||r.year===filt.y)&&(!filt.e||r.exam===filt.e));return {s:s,n:rs.length,avg:avg(rs.map(r=>r.score)),rs:rs}}).sort((a,b)=>(b.avg??-1)-(a.avg??-1));
+  LAST={rows:rows,res:rows.flatMap(x=>x.rs)};
+  const w=rows.filter(x=>x.avg!=null),mean=avg(w.map(x=>x.avg)),pass=w.length?Math.round(100*w.filter(x=>x.avg>=PASS).length/w.length):0;
+  const ga=g=>f1(avg(w.filter(x=>x.s.gender===g).map(x=>x.avg)));
+  const tr=rows.map((x,i)=>`<tr><td>${x.avg==null?'':i+1}</td><td>${ph(x.s.id,28)} <a class="l" onclick="open_('${x.s.id}')">${esc(x.s.name)}</a></td><td>${esc(cname(x.s.class_id))}</td><td>${esc(x.s.gender||'')}</td><td>${f1(x.avg)}</td><td>${x.avg==null?'':grade(x.avg)}</td><td>${x.n}</td></tr>`).join('');
+  return bar()+`<div class="card"><h2>Search records</h2><div class="row"><input placeholder="Search name" value="${esc(filt.q)}" onchange="filt.q=this.value;show()"><select onchange="filt.y=this.value;show()"><option value="">All years</option>${opts(years.map(y=>[y,y]),filt.y)}</select></div><div class="row"><select onchange="filt.e=this.value;show()"><option value="">All exams</option>${opts(exams.map(y=>[y,y]),filt.e)}</select><select onchange="filt.g=this.value;show()">${opts([['','All genders'],['male','Male'],['female','Female']],filt.g)}</select></div></div>
+  <div class="card"><div class="stat"><div><b>${w.length}</b>Students</div><div><b>${f1(mean)}</b>Average</div><div><b>${pass}%</b>Pass rate</div><div><b>${ga('male')}</b>Boys avg</div><div><b>${ga('female')}</b>Girls avg</div></div></div>
+  <div class="card"><div class="row"><button class="b" onclick="exXlsx()">Download Excel</button><button class="b" onclick="exPdf()">Download PDF</button></div><div class="scroll"><table><tr><th>#</th><th>Student</th><th>Class</th><th>Gender</th><th>Avg</th><th>Grade</th><th>Results</th></tr>${tr}</table></div></div>`},
+async Fees(){
+  const L=list();if(!L.length)return need();
+  const f=(await SB.from('fees').select('*').eq('month',month)).data||[];const paid=new Set(f.map(x=>x.student_id));
+  const rows=L.map(s=>`<tr><td>${esc(s.name)}</td><td><span class="tag ${paid.has(s.id)?'ok':'no'}">${paid.has(s.id)?'Paid':'Unpaid'}</span></td><td><button class="b" onclick="toggleFee('${s.id}',${paid.has(s.id)})">${paid.has(s.id)?'Undo':'Collect'}</button></td></tr>`).join('');
+  return bar()+`<div class="card"><div class="row"><input type="month" value="${month}" onchange="month=this.value||month;show()"><input id="fa" type="number" min="0" value="${localStorage.getItem('fee')||10}" aria-label="Monthly fee" onchange="localStorage.setItem('fee',this.value)"></div><p style="margin:0">Collected: <b>${L.filter(s=>paid.has(s.id)).length}</b> of ${L.length} students</p></div><div class="card"><table>${rows}</table></div>`},
+async Discipline(){
+  const L=list();if(!L.length)return need();
+  const r=(await SB.from('discipline').select('*').in('student_id',L.map(s=>s.id)).order('day',{ascending:false}).limit(100)).data||[];
+  return bar()+`<div class="card"><h2>New record</h2><div class="row"><select id="ds">${opts(L.map(s=>[s.id,s.name]))}</select><input id="dk" placeholder="Type (e.g. Late)"></div><div class="row"><input id="dn" placeholder="Note"><button class="b" onclick="addDisc()">Save</button></div></div><div class="card"><h2>Records</h2>${r.length?`<table>${r.map(x=>`<tr><td>${sname(x.student_id)}</td><td>${x.day}</td><td>${esc(x.kind)}${x.note?': '+esc(x.note):''}</td></tr>`).join('')}</table>`:'<div class="empty">No records yet.</div>'}</div>`},
+async People(){
+  const P=(await SB.from('profiles').select('*').order('full_name')).data||[];
+  const TC=(await SB.from('teacher_classes').select('*')).data||[];
+  const parents=P.filter(p=>p.role==='parent');
+  const rows=P.map(p=>`<div class="card"><h2>${esc(p.full_name)}</h2><div class="row"><select onchange="setRole('${p.id}',this.value)">${opts([['teacher','Teacher'],['parent','Parent'],['admin','Admin']],p.role)}</select></div>`+
+   (p.role==='teacher'?C.map(c=>`<label style="margin-right:12px"><input type="checkbox" style="min-width:0;flex:none" ${TC.some(t=>t.teacher_id===p.id&&t.class_id===c.id)?'checked':''} onchange="setTC('${p.id}','${c.id}',this.checked)"> ${esc(c.name)}</label>`).join(''):'')+'</div>').join('');
+  return `<div class="card"><p style="margin:0;color:var(--mute)">Create accounts in Supabase → Authentication → Users → Add user. They appear here as teachers. Change the role, and tick each teacher's classes.</p></div>${rows}
+  <div class="card"><h2>Link a parent to a student</h2><div class="row"><select id="lp">${opts(parents.map(p=>[p.id,p.full_name]))}</select><select id="ls">${opts(S.map(s=>[s.id,s.name]))}</select></div><button class="b" onclick="linkParent()">Link</button></div>`},
+async 'My children'(){
+  if(!S.length)return '<div class="card empty">No children are linked to your account yet. Ask the school.</div>';
+  return '<div class="card"><h2>My children</h2>'+S.map(s=>`<div class="row" style="align-items:center">${ph(s.id,48)} <a class="l" onclick="open_('${s.id}')">${esc(s.name)}</a> · ${esc(cname(s.class_id))}</div>`).join('')+'</div>'}
+};
+
+async function addClass(){const n=$('#nc').value.trim();if(!n)return;if(await run(SB.from('classes').insert({name:n})))boot()}
+async function addStudent(){const n=$('#sn').value.trim();if(!n||!$('#sc').value)return alert('Add a class first, then enter a name.');
+  const r=await SB.from('students').insert({name:n,class_id:$('#sc').value,gender:$('#sg').value||null,parent_phone:$('#sp').value.trim()}).select().single();
+  if(r.error)return alert(r.error.message);const f=$('#sf').files[0];if(f)await upPhoto(r.data.id,f);boot()}
+async function saveProf(){const id=prof;await run(SB.from('students').update({gender:$('#eg').value||null,parent_phone:$('#ep').value.trim()}).eq('id',id));const f=$('#ef').files[0];if(f)await upPhoto(id,f);await boot();tab='Profile';show()}
+async function delStudent(id){if(confirm('Delete this student and all records?')&&await run(SB.from('students').delete().eq('id',id)))boot()}
+async function promote(){const a=$('#pf').value,b=$('#pt').value;if(!a||!b||a===b)return alert('Choose two different classes.');if(!confirm('Move all students from '+cname(a)+' to '+cname(b)+'?'))return;if(await run(SB.from('students').update({class_id:b}).eq('class_id',a)))boot()}
+async function mark(id,st){if(await run(SB.from('attendance').upsert({student_id:id,day:day,status:st})))show()}
+async function addResult(){const v=parseFloat($('#rn').value),j=$('#rj').value.trim(),y=$('#ry').value.trim()||YEAR;if(isNaN(v)||v<0||v>100||!j)return alert('Enter a subject and a score from 0 to 100.');const s=S.find(x=>x.id===$('#rs').value);if(await run(SB.from('results').insert({student_id:s.id,subject:j,exam:$('#re').value.trim(),score:v,year:y,class_name:cname(s.class_id)})))show()}
+async function toggleFee(id,paid){const q=paid?SB.from('fees').delete().eq('student_id',id).eq('month',month):SB.from('fees').upsert({student_id:id,month:month,amount:parseFloat($('#fa').value)||0});if(await run(q))show()}
+async function addDisc(){const k=$('#dk').value.trim();if(!k)return;if(await run(SB.from('discipline').insert({student_id:$('#ds').value,kind:k,note:$('#dn').value.trim()})))show()}
+async function setRole(id,r){if(await run(SB.from('profiles').update({role:r}).eq('id',id)))show()}
+async function setTC(t,c,on){await run(on?SB.from('teacher_classes').insert({teacher_id:t,class_id:c}):SB.from('teacher_classes').delete().eq('teacher_id',t).eq('class_id',c))}
+async function linkParent(){if(!$('#lp').value||!$('#ls').value)return alert('Set a user to Parent first.');if(await run(SB.from('student_parents').upsert({student_id:$('#ls').value,parent_id:$('#lp').value})))alert('Linked.')}
+
+function tpl(){const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['name','class','gender','phone'],['Ahmed Ali','Grade 5','male','252611234567'],['Fadumo Hassan','Grade 5','female','252612345678']]),'Students');XLSX.writeFile(wb,'students-template.xlsx')}
+async function importS(){
+  const f=$('#im').files[0];if(!f)return alert('Choose an Excel or CSV file first.');
+  const wb=XLSX.read(await f.arrayBuffer());const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{defval:''});
+  const g=(r,k)=>{const key=Object.keys(r).find(x=>x.trim().toLowerCase()===k);return key?String(r[key]).trim():''};
+  const data=rows.map(r=>({n:g(r,'name'),c:g(r,'class'),g:g(r,'gender').toLowerCase(),p:g(r,'phone')})).filter(x=>x.n);
+  if(!data.length)return alert('No rows found. Use the columns: name, class, gender, phone.');
+  const names=[...new Set(data.map(x=>x.c).filter(Boolean))].filter(n=>!C.some(c=>c.name===n));
+  if(names.length&&!await run(SB.from('classes').insert(names.map(name=>({name})))))return;
+  const cl=(await SB.from('classes').select('*')).data||[];
+  const gen=v=>v==='male'||v==='m'?'male':v==='female'||v==='f'?'female':null;
+  const ins=data.map(x=>({name:x.n,class_id:(cl.find(c=>c.name===x.c)||{}).id||null,gender:gen(x.g),parent_phone:x.p}));
+  if(!confirm('Import '+ins.length+' students?'))return;
+  for(let i=0;i<ins.length;i+=200){if(!await run(SB.from('students').insert(ins.slice(i,i+200))))return}
+  alert('Imported '+ins.length+' students.');boot()}
+function exXlsx(){
+  const a=[['Rank','Name','Class','Gender','Average','Grade','Results']];
+  LAST.rows.forEach((x,i)=>a.push([x.avg==null?'':i+1,x.s.name,cname(x.s.class_id),x.s.gender||'',x.avg==null?'':+x.avg.toFixed(1),x.avg==null?'':grade(x.avg),x.n]));
+  const d=[['Student','Class','Gender','Year','Exam','Subject','Score','Grade']];
+  LAST.res.forEach(r=>{const s=S.find(z=>z.id===r.student_id)||{};d.push([s.name,r.class_name||'',s.gender||'',r.year,r.exam||'',r.subject,r.score,grade(r.score)])});
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(a),'Summary');XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(d),'All results');
+  XLSX.writeFile(wb,'waqooyi-bari-results.xlsx')}
+function exPdf(){
+  const {jsPDF}=window.jspdf,doc=new jsPDF();doc.setFontSize(14);doc.text('Waqooyi Bari Primary School - Results',14,15);doc.setFontSize(10);doc.text('Year: '+(filt.y||'all')+'   Exam: '+(filt.e||'all'),14,22);
+  doc.autoTable({startY:27,head:[['#','Name','Class','Gender','Avg','Grade']],body:LAST.rows.map((x,i)=>[x.avg==null?'':i+1,x.s.name,cname(x.s.class_id),x.s.gender||'',f1(x.avg),x.avg==null?'':grade(x.avg)])});
+  doc.save('waqooyi-bari-results.pdf')}
+async function card(y){
+  const s=S.find(x=>x.id===prof),rs=R0.filter(x=>x.year===y),av=avg(rs.map(x=>x.score));
+  const {jsPDF}=window.jspdf,doc=new jsPDF();doc.setFontSize(16);doc.text('Waqooyi Bari Primary School',14,16);doc.setFontSize(12);doc.text('Report card - '+y,14,24);
+  if(PH[s.id]){try{const b=await (await fetch(PH[s.id])).blob();const du=await new Promise(o=>{const fr=new FileReader();fr.onload=()=>o(fr.result);fr.readAsDataURL(b)});doc.addImage(du,'JPEG',160,8,35,35)}catch(e){}}
+  doc.setFontSize(11);doc.text('Name: '+s.name,14,34);doc.text('Class: '+cname(s.class_id)+'    Gender: '+(s.gender||'-'),14,41);
+  doc.autoTable({startY:50,head:[['Exam','Subject','Score','Grade']],body:rs.map(x=>[x.exam||'',x.subject,x.score,grade(x.score)])});
+  doc.text('Average: '+f1(av)+'    Grade: '+grade(av),14,doc.lastAutoTable.finalY+10);
+  doc.save('report-card-'+s.name.replace(/\s+/g,'-')+'-'+y+'.pdf')}
+boot();
+</script>
+</body>
+  </html>
