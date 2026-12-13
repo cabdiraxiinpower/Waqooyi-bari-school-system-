@@ -32,13 +32,13 @@ th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertic
 </head>
 <body>
 <header><h1>Waqooyi Bari Primary School</h1><p id="who">School management system</p><nav id="nav"></nav></header>
-<main id="app"></main>
-<script>window.onerror=function(m,s,l){document.getElementById('app').innerHTML='<div style="padding:16px;color:#fff">Error: '+m+' (line '+l+')</div>'};window.addEventListener('unhandledrejection',function(e){document.getElementById('app').innerHTML='<div style="padding:16px;color:#fff">Error: '+(e.reason&&e.reason.message||e.reason)+'</div>'})</script>
+<main id="app"><div style="padding:16px">Loading...</div></main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
 <script>
+window.onerror=function(m,s,l){var a=document.getElementById('app');if(a)a.innerHTML='<div style="padding:16px;color:#fff">Error: '+m+' (line '+l+')</div>'};
+window.addEventListener('unhandledrejection',function(e){var a=document.getElementById('app');if(a)a.innerHTML='<div style="padding:16px;color:#fff">Error: '+((e.reason&&e.reason.message)||e.reason)+'</div>'});
+const ld=u=>new Promise((ok,no)=>{const s=document.createElement('script');s.src=u;s.onload=ok;s.onerror=()=>no(new Error('Could not load '+u));document.head.appendChild(s)});
+async function lib(k){if(k==='xlsx'&&!window.XLSX)await ld('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js');if(k==='pdf'&&!window.jspdf){await ld('https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js');await ld('https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js')}}
 const SUPABASE_URL='https://xigokdcktyzukapxrsri.supabase.co', SUPABASE_KEY='sb_publishable_GIWnaheFzewohGeS7cOi0A_xaHzuVxL';
 
 const SB=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
@@ -169,9 +169,10 @@ async function setRole(id,r){if(await run(SB.from('profiles').update({role:r}).e
 async function setTC(t,c,on){await run(on?SB.from('teacher_classes').insert({teacher_id:t,class_id:c}):SB.from('teacher_classes').delete().eq('teacher_id',t).eq('class_id',c))}
 async function linkParent(){if(!$('#lp').value||!$('#ls').value)return alert('Set a user to Parent first.');if(await run(SB.from('student_parents').upsert({student_id:$('#ls').value,parent_id:$('#lp').value})))alert('Linked.')}
 
-function tpl(){const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['name','class','gender','phone'],['Ahmed Ali','Grade 5','male','252611234567'],['Fadumo Hassan','Grade 5','female','252612345678']]),'Students');XLSX.writeFile(wb,'students-template.xlsx')}
+async function tpl(){await lib('xlsx');const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['name','class','gender','phone'],['Ahmed Ali','Grade 5','male','252611234567'],['Fadumo Hassan','Grade 5','female','252612345678']]),'Students');XLSX.writeFile(wb,'students-template.xlsx')}
 async function importS(){
   const f=$('#im').files[0];if(!f)return alert('Choose an Excel or CSV file first.');
+  await lib('xlsx');
   const wb=XLSX.read(await f.arrayBuffer());const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{defval:''});
   const g=(r,k)=>{const key=Object.keys(r).find(x=>x.trim().toLowerCase()===k);return key?String(r[key]).trim():''};
   const data=rows.map(r=>({n:g(r,'name'),c:g(r,'class'),g:g(r,'gender').toLowerCase(),p:g(r,'phone')})).filter(x=>x.n);
@@ -184,18 +185,21 @@ async function importS(){
   if(!confirm('Import '+ins.length+' students?'))return;
   for(let i=0;i<ins.length;i+=200){if(!await run(SB.from('students').insert(ins.slice(i,i+200))))return}
   alert('Imported '+ins.length+' students.');boot()}
-function exXlsx(){
+async function exXlsx(){
+  await lib('xlsx');
   const a=[['Rank','Name','Class','Gender','Average','Grade','Results']];
   LAST.rows.forEach((x,i)=>a.push([x.avg==null?'':i+1,x.s.name,cname(x.s.class_id),x.s.gender||'',x.avg==null?'':+x.avg.toFixed(1),x.avg==null?'':grade(x.avg),x.n]));
   const d=[['Student','Class','Gender','Year','Exam','Subject','Score','Grade']];
   LAST.res.forEach(r=>{const s=S.find(z=>z.id===r.student_id)||{};d.push([s.name,r.class_name||'',s.gender||'',r.year,r.exam||'',r.subject,r.score,grade(r.score)])});
   const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(a),'Summary');XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(d),'All results');
   XLSX.writeFile(wb,'waqooyi-bari-results.xlsx')}
-function exPdf(){
+async function exPdf(){
+  await lib('pdf');
   const {jsPDF}=window.jspdf,doc=new jsPDF();doc.setFontSize(14);doc.text('Waqooyi Bari Primary School - Results',14,15);doc.setFontSize(10);doc.text('Year: '+(filt.y||'all')+'   Exam: '+(filt.e||'all'),14,22);
   doc.autoTable({startY:27,head:[['#','Name','Class','Gender','Avg','Grade']],body:LAST.rows.map((x,i)=>[x.avg==null?'':i+1,x.s.name,cname(x.s.class_id),x.s.gender||'',f1(x.avg),x.avg==null?'':grade(x.avg)])});
   doc.save('waqooyi-bari-results.pdf')}
 async function card(y){
+  await lib('pdf');
   const s=S.find(x=>x.id===prof),rs=R0.filter(x=>x.year===y),av=avg(rs.map(x=>x.score));
   const {jsPDF}=window.jspdf,doc=new jsPDF();doc.setFontSize(16);doc.text('Waqooyi Bari Primary School',14,16);doc.setFontSize(12);doc.text('Report card - '+y,14,24);
   if(PH[s.id]){try{const b=await (await fetch(PH[s.id])).blob();const du=await new Promise(o=>{const fr=new FileReader();fr.onload=()=>o(fr.result);fr.readAsDataURL(b)});doc.addImage(du,'JPEG',160,8,35,35)}catch(e){}}
@@ -206,4 +210,4 @@ async function card(y){
 boot();
 </script>
 </body>
-  </html>
+</html>
