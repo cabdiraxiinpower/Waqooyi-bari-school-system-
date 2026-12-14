@@ -45,7 +45,7 @@ const SB=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
 const $=s=>document.querySelector(s);
 const esc=t=>String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const today=new Date().toISOString().slice(0,10),YEAR=today.slice(0,4);
-const TABS={admin:['Students','Attendance','Results','Records','Fees','Discipline','People'],teacher:['Attendance','Results','Records'],parent:['My children']};
+const TABS={admin:['Students','Attendance','Results','Records','Fees','Discipline','People','Backup'],teacher:['Attendance','Results','Records'],parent:['My children']};
 // Grades: A 80+, B 70-79, C 60-69, D 50-59, F below 50 (pass mark 50). Change here if your school differs.
 const GR=[[80,'A'],[70,'B'],[60,'C'],[50,'D'],[0,'F']],PASS=50;
 const grade=v=>(GR.find(g=>v>=g[0])||[0,'F'])[1];
@@ -207,6 +207,23 @@ async function card(y){
   doc.autoTable({startY:50,head:[['Exam','Subject','Score','Grade']],body:rs.map(x=>[x.exam||'',x.subject,x.score,grade(x.score)])});
   doc.text('Average: '+f1(av)+'    Grade: '+grade(av),14,doc.lastAutoTable.finalY+10);
   doc.save('report-card-'+s.name.replace(/\s+/g,'-')+'-'+y+'.pdf')}
+
+const BT=['classes','students','attendance','results','fees','discipline','profiles','teacher_classes','student_parents'];
+async function allRows(t){let o=[],f=0;for(;;){const r=await SB.from(t).select('*').range(f,f+999);if(r.error){alert(t+': '+r.error.message);return o}const d=r.data||[];o=o.concat(d);if(d.length<1000)break;f+=1000}return o}
+const dlFile=(b,n)=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=n;document.body.appendChild(a);a.click();a.remove()};
+async function doBackup(kind){
+  const m=document.getElementById('bkmsg');if(m)m.textContent='Preparing backup...';
+  const d={};for(const t of BT)d[t]=await allRows(t);
+  const stamp=new Date().toISOString().slice(0,10);
+  if(kind==='json'){dlFile(new Blob([JSON.stringify(d,null,1)],{type:'application/json'}),'waqooyi-bari-backup-'+stamp+'.json')}
+  else{await lib('xlsx');const wb=XLSX.utils.book_new();BT.forEach(t=>XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(d[t].length?d[t]:[{}]),t));XLSX.writeFile(wb,'waqooyi-bari-backup-'+stamp+'.xlsx')}
+  try{localStorage.setItem('lastBackup',stamp)}catch(e){}
+  show();
+}
+V.Backup=async function(){
+  let last='never';try{last=localStorage.getItem('lastBackup')||'never'}catch(e){}
+  return '<div class="card"><h2>Backup</h2><p style="margin-top:0">Save a copy of all school data (students, attendance, results, fees, discipline, users). Do this every week and keep the file in Google Drive.</p><p style="color:var(--mute)">Last backup on this device: <b>'+last+'</b></p><div class="row"><button class="b" onclick="doBackup(\'xlsx\')">Download Excel backup</button><button class="b" onclick="doBackup(\'json\')">Download JSON backup</button></div><p id="bkmsg" style="color:var(--mute);margin:8px 0 0"></p><p style="color:var(--mute);font-size:14px;margin-bottom:0">Student photos are not included in this file.</p></div>';
+};
 boot();
 </script>
 </body>
